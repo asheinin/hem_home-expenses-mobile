@@ -673,10 +673,14 @@ function _mobileGenerateAgentAnalysis(comparisonData, forecastData, spikeAnalysi
     prompt += '\n\nProvide insights focusing on: spending trends, areas of concern, and actionable recommendations.';
 
     try {
-        var url = myNumbers.agentUrl + apiKey;
+        var model = props[myNumbers.agentModelProp || 'GEMINI_MODEL'] || myNumbers.agentModel;
+        var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + apiKey;
         var payload = {
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.7, topK: 40, topP: 0.95, maxOutputTokens: 4096 }
+            generationConfig: {
+                thinkingConfig: { thinkingLevel: 'low' },
+                maxOutputTokens: 8192
+            }
         };
         var options = {
             method: 'post',
@@ -689,8 +693,13 @@ function _mobileGenerateAgentAnalysis(comparisonData, forecastData, spikeAnalysi
 
         if (response.getResponseCode() === 200 && json.candidates && json.candidates[0]) {
             var candidate = json.candidates[0];
-            // Concatenate all parts (response can be split across multiple parts)
-            var text = (candidate.content.parts || []).map(function (p) { return p.text || ''; }).join('').trim();
+            var parts = (candidate.content && candidate.content.parts) || [];
+            // Concatenate non-thought text parts (response can be split across multiple parts)
+            var text = parts
+                .filter(function (p) { return !p.thought; })
+                .map(function (p) { return p.text || ''; })
+                .join('')
+                .trim();
             Logger.log('Gemini finishReason: ' + candidate.finishReason + ' | length: ' + text.length);
             // Strip markdown code blocks if present
             text = text.replace(/^```html\s*/i, '').replace(/```\s*$/i, '').trim();
