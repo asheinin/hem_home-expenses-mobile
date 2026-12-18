@@ -673,7 +673,8 @@ function _mobileGenerateAgentAnalysis(comparisonData, forecastData, spikeAnalysi
     prompt += '\n\nProvide insights focusing on: spending trends, areas of concern, and actionable recommendations.';
 
     try {
-        var url = myNumbers.agentUrl + apiKey;
+        var model = props[myNumbers.agentModelProp || 'GEMINI_MODEL'] || myNumbers.agentModel;
+        var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + apiKey;
         var payload = {
             contents: [{ parts: [{ text: prompt }] }],
             generationConfig: {

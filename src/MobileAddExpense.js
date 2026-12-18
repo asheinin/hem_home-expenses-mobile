@@ -261,12 +261,15 @@ function _serveSettings() {
         }
     }
 
+    var myNumbers = new staticNumbers();
     var template = HtmlService.createTemplateFromFile('ui/Settings');
     var useAIToggleStr = props.getProperty('USE_AI_TOGGLE');
     template.useAIToggle = useAIToggleStr === null ? true : (useAIToggleStr === 'true');
     template.currentId = currentId;
     template.currentName = currentName;
     template.geminiApiKey = props.getProperty('GEMINI_API_KEY') || '';
+    template.agentModel = props.getProperty(myNumbers.agentModelProp || 'GEMINI_MODEL') || myNumbers.agentModel;
+    template.agentModels = (myNumbers.agentModels && myNumbers.agentModels.length) ? myNumbers.agentModels : [myNumbers.agentModel];
     template.autoSwitchInstalled = _autoSwitchTriggerInstalled();
     template.nextYear = new Date().getFullYear() + 1;
     template.manifestBase64 = _getBase64Manifest();
@@ -355,14 +358,24 @@ function setAutoSwitchTrigger(install) {
  * @returns {{id: string, name: string, autoSwitchInstalled: boolean}}
  */
 function getSettings() {
-    var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID') || '';
+    var myNumbers = new staticNumbers();
+    var props = PropertiesService.getScriptProperties();
+    var id = props.getProperty('SPREADSHEET_ID') || '';
     var name = '';
     if (id) {
         try { name = SpreadsheetApp.openById(id).getName(); } catch (e) { name = '(not accessible)'; }
     }
-    var useAIToggleStr = PropertiesService.getScriptProperties().getProperty('USE_AI_TOGGLE');
+    var useAIToggleStr = props.getProperty('USE_AI_TOGGLE');
     var useAIToggle = useAIToggleStr === null ? true : (useAIToggleStr === 'true');
-    return { id: id, name: name, autoSwitchInstalled: _autoSwitchTriggerInstalled(), geminiApiKey: PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '', useAIToggle: useAIToggle };
+    return {
+        id: id,
+        name: name,
+        autoSwitchInstalled: _autoSwitchTriggerInstalled(),
+        geminiApiKey: props.getProperty('GEMINI_API_KEY') || '',
+        agentModel: props.getProperty(myNumbers.agentModelProp || 'GEMINI_MODEL') || myNumbers.agentModel,
+        agentModels: (myNumbers.agentModels && myNumbers.agentModels.length) ? myNumbers.agentModels : [myNumbers.agentModel],
+        useAIToggle: useAIToggle
+    };
 }
 
 /**
@@ -378,6 +391,84 @@ function saveGeminiApiKey(key) {
     } catch (err) {
         Logger.log(err);
         return { success: false, message: 'Unexpected error: ' + err.toString() };
+    }
+}
+
+/**
+ * Save Gemini API Key and Agent Model together.
+ * @param {string} key API Key
+ * @param {string} model Agent Model ID
+ * @returns {{success: boolean, message: string}}
+ */
+function saveAISettings(key, model) {
+    try {
+        var myNumbers = new staticNumbers();
+        var props = PropertiesService.getScriptProperties();
+        key = (key || '').trim();
+        model = (model || '').trim() || myNumbers.agentModel;
+
+        props.setProperty(myNumbers.agentApiKey || 'GEMINI_API_KEY', key);
+        props.setProperty(myNumbers.agentModelProp || 'GEMINI_MODEL', model);
+        return { success: true, message: 'AI settings saved.' };
+    } catch (err) {
+        Logger.log(err);
+        return { success: false, message: 'Unexpected error: ' + err.toString() };
+    }
+}
+
+/**
+ * Fetch available Gemini models supporting generateContent from the Gemini API,
+ * falling back to the curated list in StaticNumbers if no key is set or fetch fails.
+ * @returns {{models: string[], source: string}}
+ */
+function getAvailableGeminiModels() {
+    var myNumbers = new staticNumbers();
+    var fallback = (myNumbers.agentModels && myNumbers.agentModels.length)
+        ? myNumbers.agentModels.slice()
+        : [myNumbers.agentModel];
+    var apiKey = PropertiesService.getScriptProperties().getProperty(myNumbers.agentApiKey || 'GEMINI_API_KEY');
+
+    if (!apiKey) {
+        return { models: fallback, source: 'default' };
+    }
+
+    try {
+        var response = UrlFetchApp.fetch(
+            'https://generativelanguage.googleapis.com/v1beta/models?key=' + apiKey,
+            { method: 'get', muteHttpExceptions: true }
+        );
+        if (response.getResponseCode() !== 200) {
+            return { models: fallback, source: 'default' };
+        }
+
+        var json = JSON.parse(response.getContentText());
+        var excluded = /embedding|robotics|tts|image|aqa|bisect/i;
+        var apiModels = (json.models || [])
+            .filter(function (m) {
+                return Array.isArray(m.supportedGenerationMethods) &&
+                    m.supportedGenerationMethods.indexOf('generateContent') !== -1 &&
+                    typeof m.name === 'string' &&
+                    m.name.indexOf('models/gemini-') === 0 &&
+                    !excluded.test(m.name);
+            })
+            .map(function (m) { return m.name.replace(/^models\//, ''); });
+
+        if (apiModels.length === 0) {
+            return { models: fallback, source: 'default' };
+        }
+
+        var ordered = [];
+        fallback.forEach(function (m) {
+            if (apiModels.indexOf(m) !== -1 && ordered.indexOf(m) === -1) ordered.push(m);
+        });
+        apiModels.reverse().forEach(function (m) {
+            if (ordered.indexOf(m) === -1) ordered.push(m);
+        });
+
+        return { models: ordered, source: 'api' };
+    } catch (err) {
+        Logger.log('getAvailableGeminiModels error: ' + err);
+        return { models: fallback, source: 'default' };
     }
 }
 

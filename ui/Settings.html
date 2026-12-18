@@ -191,7 +191,8 @@
         }
 
         input[type="text"],
-        input[type="password"] {
+        input[type="password"],
+        select {
             width: 100%;
             padding: 13px 14px;
             font-size: 16px;
@@ -205,7 +206,8 @@
             appearance: none;
         }
 
-        input:focus {
+        input:focus,
+        select:focus {
             outline: none;
             border-color: var(--primary);
             box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.15);
@@ -447,9 +449,9 @@
 
             <div class="divider"></div>
 
-            <!-- ── Gemini API Key ── -->
+            <!-- ── AI Settings (API Key & Model) ── -->
             <div class="section">
-                <div class="section-title">Gemini API Key</div>
+                <div class="section-title">AI Settings</div>
 
                 <div id="apiKeyAlert" class="alert"></div>
 
@@ -461,9 +463,27 @@
                         Required for AI-powered monthly summaries and insights.
                     </p>
                 </div>
+
+                <div class="form-group">
+                    <label class="field-label">Agent Model</label>
+                    <select id="agentModelSelect">
+                        <? for (var i = 0; i < agentModels.length; i++) { ?>
+                        <option value="<?= agentModels[i] ?>" <?= agentModels[i] === agentModel ? 'selected' : '' ?>>
+                            <?= agentModels[i] ?>
+                        </option>
+                        <? } ?>
+                        <? if (agentModels.indexOf(agentModel) === -1) { ?>
+                        <option value="<?= agentModel ?>" selected><?= agentModel ?></option>
+                        <? } ?>
+                    </select>
+                    <p class="hint" id="agentModelHint">
+                        Checking latest Gemini models…
+                    </p>
+                </div>
+
                 <button class="btn btn-primary" id="saveApiKeyBtn" onclick="saveApiKey()">
                     <div class="spinner" id="saveApiKeySpinner"></div>
-                    <span id="saveApiKeyBtnText">Save API Key</span>
+                    <span id="saveApiKeyBtnText">Save AI Settings</span>
                 </button>
             </div>
 
@@ -551,27 +571,58 @@
                 .saveSpreadsheetConfig(input);
         }
 
-        // ── Connect Gemini API Key ────────────────────────────────────────────────
+        // ── Save AI Settings (API Key + Model) ───────────────────────────────────
         function saveApiKey() {
             var input = document.getElementById('geminiApiKeyInput').value.trim();
+            var model = document.getElementById('agentModelSelect').value;
 
             setLoading('saveApiKeyBtn', 'saveApiKeySpinner', 'saveApiKeyBtnText', true, 'Saving…');
 
             google.script.run
                 .withSuccessHandler(function (r) {
-                    setLoading('saveApiKeyBtn', 'saveApiKeySpinner', 'saveApiKeyBtnText', false, 'Save API Key');
+                    setLoading('saveApiKeyBtn', 'saveApiKeySpinner', 'saveApiKeyBtnText', false, 'Save AI Settings');
                     if (r.success) {
                         showAlert('apiKeyAlert', '✅ ' + r.message, 'success');
+                        refreshAgentModels(model);
                     } else {
                         showAlert('apiKeyAlert', '⚠️ ' + r.message, 'error');
                     }
                 })
                 .withFailureHandler(function (err) {
-                    setLoading('saveApiKeyBtn', 'saveApiKeySpinner', 'saveApiKeyBtnText', false, 'Save API Key');
+                    setLoading('saveApiKeyBtn', 'saveApiKeySpinner', 'saveApiKeyBtnText', false, 'Save AI Settings');
                     showAlert('apiKeyAlert', '❌ ' + err.message, 'error');
                 })
-                .saveGeminiApiKey(input);
+                .saveAISettings(input, model);
         }
+
+        function refreshAgentModels(preferredModel) {
+            google.script.run
+                .withSuccessHandler(function (res) {
+                    var select = document.getElementById('agentModelSelect');
+                    var selected = preferredModel || select.value;
+                    var list = Array.isArray(res.models) ? res.models.slice() : [];
+                    if (selected && list.indexOf(selected) === -1) {
+                        list.unshift(selected);
+                    }
+                    select.innerHTML = '';
+                    list.forEach(function (m) {
+                        var opt = document.createElement('option');
+                        opt.value = m;
+                        opt.textContent = m;
+                        if (m === selected) opt.selected = true;
+                        select.appendChild(opt);
+                    });
+                    document.getElementById('agentModelHint').textContent = res.source === 'api'
+                        ? 'Loaded live models from Gemini API.'
+                        : 'Using default model list (save an API key to load live models).';
+                })
+                .withFailureHandler(function () {
+                    document.getElementById('agentModelHint').textContent = 'Using default model list.';
+                })
+                .getAvailableGeminiModels();
+        }
+
+        refreshAgentModels('<?= agentModel ?>');
 
         // ── Toggle AI Insights ────────────────────────────────────────────────────
         function toggleAIInsights(enabled) {
