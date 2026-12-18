@@ -1857,16 +1857,21 @@
                     <button class="home-save-btn" id="sSaveBtn" onclick="sConnectSpreadsheet()" style="margin-top:0;"><span id="sSaveBtnText">Connect Spreadsheet</span></button>
                 </div>
             </div>
-            <!-- Gemini API Key -->
+            <!-- AI Settings (API Key & Model) -->
             <div class="home-section">
-                <div class="home-section-title">Gemini API Key</div>
+                <div class="home-section-title">AI Settings</div>
                 <div id="sApiKeyAlert" style="display:none;font-size:13px;font-weight:500;padding:10px 16px;line-height:1.5;border-radius:8px;margin:8px 12px 0;"></div>
                 <div style="padding:10px 16px 4px;">
                     <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:6px;">API Key for AI Analytics</div>
                     <input type="password" id="sGeminiKey" placeholder="Paste your Gemini API key here" style="width:100%;border:1.5px solid var(--border);border-radius:10px;padding:11px 12px;font-size:14px;font-family:inherit;color:var(--text);background:#fafafa;outline:none;box-sizing:border-box;">
                 </div>
+                <div style="padding:10px 16px 4px;">
+                    <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:6px;">Agent Model</div>
+                    <select id="sAgentModel" style="width:100%;border:1.5px solid var(--border);border-radius:10px;padding:11px 12px;font-size:14px;font-family:inherit;color:var(--text);background:#fafafa;outline:none;box-sizing:border-box;"></select>
+                    <div id="sAgentModelHint" style="font-size:11px;color:var(--muted);margin-top:5px;">Loading models…</div>
+                </div>
                 <div style="padding:10px 16px 14px;">
-                    <button class="home-save-btn" id="sApiKeyBtn" onclick="sSaveApiKey()" style="margin-top:0;"><span id="sApiKeyBtnText">Save API Key</span></button>
+                    <button class="home-save-btn" id="sApiKeyBtn" onclick="sSaveApiKey()" style="margin-top:0;"><span id="sApiKeyBtnText">Save AI Settings</span></button>
                 </div>
             </div>
             <!-- AI Insights toggle -->
@@ -3054,6 +3059,8 @@
                     }
                     document.getElementById('sSpreadsheetInput').value = s.id || '';
                     document.getElementById('sGeminiKey').value = s.geminiApiKey || '';
+                    _sPopulateModels(s.agentModels || [], s.agentModel || '', 'Checking latest Gemini models…');
+                    sRefreshAgentModels(s.agentModel || '');
                     document.getElementById('sAIToggle').checked = !!s.useAIToggle;
                     document.getElementById('sAutoSwitch').checked = !!s.autoSwitchInstalled;
                     _sShowAlert('sAIAlert', (s.useAIToggle ? '✅ AI Insights enabled.' : '○ AI Insights disabled.'),
@@ -3091,21 +3098,57 @@
                 .saveSpreadsheetConfig(input);
         }
 
+        function _sPopulateModels(models, selected, hint) {
+            var select = document.getElementById('sAgentModel');
+            var list = Array.isArray(models) ? models.slice() : [];
+            if (selected && list.indexOf(selected) === -1) {
+                list.unshift(selected);
+            }
+            select.innerHTML = '';
+            list.forEach(function (m) {
+                var opt = document.createElement('option');
+                opt.value = m;
+                opt.textContent = m;
+                if (m === selected) opt.selected = true;
+                select.appendChild(opt);
+            });
+            document.getElementById('sAgentModelHint').textContent = hint;
+        }
+
+        function sRefreshAgentModels(preferredModel) {
+            google.script.run
+                .withSuccessHandler(function (res) {
+                    var select = document.getElementById('sAgentModel');
+                    var selected = preferredModel || select.value;
+                    var hint = res.source === 'api'
+                        ? 'Loaded live models from Gemini API.'
+                        : 'Using default model list (save an API key to load live models).';
+                    _sPopulateModels(res.models, selected, hint);
+                })
+                .withFailureHandler(function () {
+                    document.getElementById('sAgentModelHint').textContent = 'Using default model list.';
+                })
+                .getAvailableGeminiModels();
+        }
+
         function sSaveApiKey() {
+            var key = document.getElementById('sGeminiKey').value.trim();
+            var model = document.getElementById('sAgentModel').value;
             document.getElementById('sApiKeyBtn').disabled = true;
             document.getElementById('sApiKeyBtnText').textContent = 'Saving…';
             google.script.run
                 .withSuccessHandler(function (r) {
                     document.getElementById('sApiKeyBtn').disabled = false;
-                    document.getElementById('sApiKeyBtnText').textContent = 'Save API Key';
+                    document.getElementById('sApiKeyBtnText').textContent = 'Save AI Settings';
                     _sShowAlert('sApiKeyAlert', (r.success ? '✅ ' : '⚠️ ') + r.message, r.success ? '#059669' : '#dc2626');
+                    if (r.success) sRefreshAgentModels(model);
                 })
                 .withFailureHandler(function(err) {
                     document.getElementById('sApiKeyBtn').disabled = false;
-                    document.getElementById('sApiKeyBtnText').textContent = 'Save API Key';
+                    document.getElementById('sApiKeyBtnText').textContent = 'Save AI Settings';
                     _sShowAlert('sApiKeyAlert', '❌ ' + (err.message || 'Failed.'), '#dc2626');
                 })
-                .saveGeminiApiKey(document.getElementById('sGeminiKey').value.trim());
+                .saveAISettings(key, model);
         }
 
         function sToggleAI(enabled) {
