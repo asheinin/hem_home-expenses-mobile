@@ -1765,7 +1765,7 @@
             <span class="ref-total-label">Total</span>
             <span class="ref-total-value" id="refTotalAmount">—</span>
         </div>
-        <div class="ref-hint" id="refHint" style="display:none">Tap a row to pre-fill Name &amp; Category on the form</div>
+        <div class="ref-hint" id="refHint" style="display:none">Tap Name/Amount to fill both · Tap Category to fill category only</div>
         <div class="ref-sheet-body">
             <div class="ref-loading" id="refLoading">Loading…</div>
             <table class="ref-table" id="refTable" style="display:none">
@@ -2421,13 +2421,17 @@
             tbody.innerHTML = '';
             result.expenses.forEach(function (exp) {
                 var tr = document.createElement('tr');
-                tr.title = 'Tap to add to this expense';
+                tr.title = 'Tap Name/Amount to fill both, or Category to fill category only';
                 tr.innerHTML =
-                    '<td>' + _esc(exp.name) + '</td>' +
-                    '<td><span class="ref-type-badge">' + _esc(exp.type) + '</span></td>' +
+                    '<td class="ref-name-cell">' + _esc(exp.name) + '</td>' +
+                    '<td class="ref-cat-cell"><span class="ref-type-badge">' + _esc(exp.type) + '</span></td>' +
                     '<td class="ref-amount" style="text-align:right">' + _esc(exp.amount) + '</td>';
                 tr.addEventListener('click', function () {
-                    _selectRefExpense(exp);
+                    _selectRefExpense(exp, true);
+                });
+                tr.querySelector('.ref-cat-cell').addEventListener('click', function (e) {
+                    e.stopPropagation();
+                    _selectRefExpense(exp, false);
                 });
                 tbody.appendChild(tr);
             });
@@ -2447,19 +2451,19 @@
             tableEl.style.display = 'table';
         }
 
-        function _selectRefExpense(exp) {
+        function _selectRefExpense(exp, includeName) {
             closeRefModal();
             var nameInput = document.getElementById('expenseName');
             var typeInput = document.getElementById('expenseType');
             var amountInput = document.getElementById('expenseAmount');
-            nameInput.value = exp.name || '';
+            nameInput.value = includeName ? (exp.name || '') : '';
             typeInput.value = exp.type || '';
             _dupAction = '';
             var alertBox = document.getElementById('alertBox');
             if (alertBox) alertBox.style.display = 'none';
             window.scrollTo({ top: 0, behavior: 'smooth' });
             setTimeout(function () {
-                amountInput.focus();
+                (includeName ? amountInput : nameInput).focus();
             }, 150);
         }
 
