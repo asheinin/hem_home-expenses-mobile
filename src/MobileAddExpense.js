@@ -567,14 +567,22 @@ function getMonthCapacity() {
 /**
  * Returns all expenses for the current month.
  * @returns {{success: boolean, expenses: Array<{name:string, type:string, amount:string}>, month: string}}
+ * @param {number} [monthIndex] Optional 1-based month index (1 = Jan .. 12 = Dec). Defaults to current month.
+ * @returns {{success: boolean, expenses: Array, month: string, monthIndex: number}}
  */
-function getCurrentMonthExpenses() {
+function getCurrentMonthExpenses(monthIndex) {
     try {
         var myNumbers = new staticNumbers();
         var ss = _getSpreadsheet();
         var date = new Date();
-        var currentMonth = date.getMonth() + 1; // 1-based
-        var sheet = ss.getSheets()[currentMonth]; // sheets[1] = January, etc.
+        var parsedMonth = parseInt(monthIndex, 10);
+        var targetMonth = (!isNaN(parsedMonth) && parsedMonth >= 1 && parsedMonth <= 12)
+            ? parsedMonth
+            : (date.getMonth() + 1); // 1-based
+        var sheet = ss.getSheets()[targetMonth]; // sheets[1] = January, etc.
+        if (!sheet) {
+            return { success: false, expenses: [], month: _monthName(targetMonth), monthIndex: targetMonth, message: 'Sheet not found for ' + _monthName(targetMonth) };
+        }
         var numRows = myNumbers.expenseLastRow - myNumbers.expenseFirstRow + 1;
         var values = sheet
             .getRange(myNumbers.expenseFirstRow, 1, numRows, myNumbers.expensePAPColumn)
@@ -601,10 +609,10 @@ function getCurrentMonthExpenses() {
             return t !== 0 ? t : a.name.localeCompare(b.name);
         });
 
-        return { success: true, expenses: expenses, month: _monthName(currentMonth) };
+        return { success: true, expenses: expenses, month: _monthName(targetMonth), monthIndex: targetMonth };
     } catch (err) {
         Logger.log(err);
-        return { success: false, expenses: [], month: '', message: err.toString() };
+        return { success: false, expenses: [], month: '', monthIndex: 0, message: err.toString() };
     }
 }
 

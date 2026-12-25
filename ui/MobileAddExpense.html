@@ -1053,6 +1053,7 @@
         .ref-table tbody tr {
             border-bottom: 1px solid #f0f0f0;
             transition: background 0.12s;
+            cursor: pointer;
         }
 
         .ref-table tbody tr:last-child {
@@ -1060,7 +1061,64 @@
         }
 
         .ref-table tbody tr:hover {
-            background: #f8f9ff;
+            background: #f0f2ff;
+        }
+
+        .ref-table tbody tr:active {
+            background: #e4e8ff;
+        }
+
+        .ref-nav-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 8px 14px;
+            border-bottom: 1px solid #eef0f7;
+            background: #fafbff;
+            flex-shrink: 0;
+        }
+
+        .ref-nav-btn {
+            background: #ffffff;
+            border: 1.5px solid var(--border);
+            border-radius: 50%;
+            width: 34px;
+            height: 34px;
+            font-size: 16px;
+            font-weight: 700;
+            line-height: 1;
+            color: var(--primary-dark);
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background 0.15s, opacity 0.15s;
+        }
+
+        .ref-nav-btn:hover:not(:disabled) {
+            background: #eef0ff;
+        }
+
+        .ref-nav-btn:disabled {
+            opacity: 0.35;
+            cursor: default;
+        }
+
+        .ref-month-label {
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--text);
+            text-align: center;
+        }
+
+        .ref-hint {
+            padding: 6px 14px;
+            font-size: 11px;
+            color: var(--muted);
+            text-align: center;
+            background: #fafbff;
+            border-bottom: 1px solid #f0f0f5;
+            flex-shrink: 0;
         }
 
         .ref-table td {
@@ -1519,7 +1577,7 @@
                         <button class="dots-btn" id="dotsBtn" onclick="toggleDotsMenu(event)" title="More options"
                             aria-label="More options">⋮</button>
                         <div class="dots-menu" id="dotsMenu">
-                            <div class="dots-menu-item" onclick="openRefModal()">📋 This Month's Expenses</div>
+                            <div class="dots-menu-item" onclick="openRefModal()">📋 Monthly Expenses</div>
                             <div class="dots-menu-item" onclick="openAnalysisSheet()">🤖 AI Expense Analysis</div>
                             <div class="dots-menu-item" onclick="openHomeSheet()">🏠 My Home</div>
                             <div class="dots-menu-item" onclick="openSettingsSheet()">⚙️ Settings</div>
@@ -1694,14 +1752,20 @@
     <div class="ref-sheet" id="refSheet">
         <div class="ref-sheet-handle"></div>
         <div class="ref-sheet-header">
-            <span class="ref-sheet-title" id="refTitle">This Month's Expenses</span>
+            <span class="ref-sheet-title" id="refTitle">Monthly Expenses</span>
             <span class="ref-count" id="refCount" style="display:none">0</span>
             <button class="ref-close-btn" onclick="closeRefModal()" aria-label="Close">✕</button>
+        </div>
+        <div class="ref-nav-bar">
+            <button type="button" class="ref-nav-btn" id="refPrevBtn" onclick="changeRefMonth(-1)" aria-label="Previous month">&lt;</button>
+            <span class="ref-month-label" id="refMonthLabel">—</span>
+            <button type="button" class="ref-nav-btn" id="refNextBtn" onclick="changeRefMonth(1)" aria-label="Next month">&gt;</button>
         </div>
         <div class="ref-total-banner" id="refTotalBanner" style="display:none">
             <span class="ref-total-label">Total</span>
             <span class="ref-total-value" id="refTotalAmount">—</span>
         </div>
+        <div class="ref-hint" id="refHint" style="display:none">Tap a row to pre-fill Name &amp; Category on the form</div>
         <div class="ref-sheet-body">
             <div class="ref-loading" id="refLoading">Loading…</div>
             <table class="ref-table" id="refTable" style="display:none">
@@ -2284,11 +2348,32 @@
             document.getElementById('dotsMenu').classList.remove('open');
         });
 
+        var _refCurrentMonth = new Date().getMonth() + 1;
+        var _refSelectedMonth = _refCurrentMonth;
+        var _refMonthCache = {};
+        var _refRequestSeq = 0;
+        var _refMonthNames = [
+            'January', 'February', 'March', 'April', 'May', 'June',
+            'July', 'August', 'September', 'October', 'November', 'December'
+        ];
+
+        function _updateRefNav() {
+            var label = _refMonthNames[_refSelectedMonth - 1] + ' ' + new Date().getFullYear();
+            document.getElementById('refMonthLabel').textContent = label;
+            document.getElementById('refPrevBtn').disabled = (_refSelectedMonth <= 1);
+            document.getElementById('refNextBtn').disabled = (_refSelectedMonth >= 12);
+        }
+
         function openRefModal() {
             document.getElementById('dotsMenu').classList.remove('open');
             document.getElementById('refOverlay').classList.add('open');
             document.getElementById('refSheet').classList.add('open');
-            if (!_refLoaded) _loadRefData();
+            _updateRefNav();
+            if (_refMonthCache[_refSelectedMonth]) {
+                _renderRefData(_refMonthCache[_refSelectedMonth]);
+            } else {
+                _loadRefData(_refSelectedMonth);
+            }
         }
 
         function closeRefModal() {
@@ -2296,54 +2381,126 @@
             document.getElementById('refSheet').classList.remove('open');
         }
 
-        function _loadRefData() {
+        function changeRefMonth(delta) {
+            var next = _refSelectedMonth + delta;
+            if (next < 1 || next > 12) return;
+            _refSelectedMonth = next;
+            _updateRefNav();
+            if (_refMonthCache[next]) {
+                _renderRefData(_refMonthCache[next]);
+            } else {
+                _loadRefData(next);
+            }
+        }
+
+        function _renderRefData(result) {
+            var loadingEl = document.getElementById('refLoading');
+            var tableEl = document.getElementById('refTable');
+            var countEl = document.getElementById('refCount');
+            var bannerEl = document.getElementById('refTotalBanner');
+            var hintEl = document.getElementById('refHint');
+
+            document.getElementById('refTitle').textContent = 'Monthly Expenses';
+
+            if (!result || !result.success || !result.expenses.length) {
+                tableEl.style.display = 'none';
+                countEl.style.display = 'none';
+                bannerEl.style.display = 'none';
+                hintEl.style.display = 'none';
+                loadingEl.style.display = 'block';
+                loadingEl.textContent =
+                    result && result.expenses.length === 0 ? 'No expenses found for this month.' : 'Could not load expenses.';
+                return;
+            }
+
+            loadingEl.style.display = 'none';
+            countEl.textContent = result.expenses.length;
+            countEl.style.display = 'inline-block';
+
+            var tbody = document.getElementById('refTbody');
+            tbody.innerHTML = '';
+            result.expenses.forEach(function (exp) {
+                var tr = document.createElement('tr');
+                tr.title = 'Tap to add to this expense';
+                tr.innerHTML =
+                    '<td>' + _esc(exp.name) + '</td>' +
+                    '<td><span class="ref-type-badge">' + _esc(exp.type) + '</span></td>' +
+                    '<td class="ref-amount" style="text-align:right">' + _esc(exp.amount) + '</td>';
+                tr.addEventListener('click', function () {
+                    _selectRefExpense(exp);
+                });
+                tbody.appendChild(tr);
+            });
+
+            // Calculate and display total in top banner
+            var total = 0;
+            result.expenses.forEach(function (exp) {
+                var rawAmt = exp.amount.replace(/[^\d.-]/g, '');
+                var n = parseFloat(rawAmt);
+                if (!isNaN(n)) total += n;
+            });
+            var fmtTotal = '$' + Math.abs(total).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            if (total < 0) fmtTotal = '-' + fmtTotal;
+            document.getElementById('refTotalAmount').textContent = fmtTotal;
+            bannerEl.style.display = 'flex';
+            hintEl.style.display = 'block';
+            tableEl.style.display = 'table';
+        }
+
+        function _selectRefExpense(exp) {
+            closeRefModal();
+            var nameInput = document.getElementById('expenseName');
+            var typeInput = document.getElementById('expenseType');
+            var amountInput = document.getElementById('expenseAmount');
+            nameInput.value = exp.name || '';
+            typeInput.value = exp.type || '';
+            _dupAction = '';
+            var alertBox = document.getElementById('alertBox');
+            if (alertBox) alertBox.style.display = 'none';
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            setTimeout(function () {
+                amountInput.focus();
+            }, 150);
+        }
+
+        function _loadRefData(monthIndex) {
+            var targetMonth = (typeof monthIndex === 'number' && monthIndex >= 1 && monthIndex <= 12)
+                ? monthIndex
+                : _refCurrentMonth;
+            var isCurrentMonth = (targetMonth === _refCurrentMonth);
+            var reqId = ++_refRequestSeq;
+
+            if (targetMonth === _refSelectedMonth) {
+                document.getElementById('refTable').style.display = 'none';
+                document.getElementById('refTotalBanner').style.display = 'none';
+                document.getElementById('refCount').style.display = 'none';
+                document.getElementById('refHint').style.display = 'none';
+                document.getElementById('refLoading').style.display = 'block';
+                document.getElementById('refLoading').textContent = 'Loading…';
+            }
+
             google.script.run
                 .withSuccessHandler(function (result) {
-                    _refLoaded = true;
-                    document.getElementById('refLoading').style.display = 'none';
-                    if (!result || !result.success || !result.expenses.length) {
-                        document.getElementById('refLoading').style.display = 'block';
-                        document.getElementById('refLoading').textContent =
-                            result && result.expenses.length === 0 ? 'No expenses found for this month.' : 'Could not load expenses.';
-                        return;
+                    if (result && result.success) {
+                        _refMonthCache[targetMonth] = result;
                     }
-                    _refExpenses = result.expenses;
-                    document.getElementById('refTitle').textContent =
-                        result.month + "'s Expenses";
-                    var count = document.getElementById('refCount');
-                    count.textContent = result.expenses.length;
-                    count.style.display = 'inline-block';
-
-                    var tbody = document.getElementById('refTbody');
-                    tbody.innerHTML = '';
-                    result.expenses.forEach(function (exp) {
-                        var tr = document.createElement('tr');
-                        tr.innerHTML =
-                            '<td>' + _esc(exp.name) + '</td>' +
-                            '<td><span class="ref-type-badge">' + _esc(exp.type) + '</span></td>' +
-                            '<td class="ref-amount" style="text-align:right">' + _esc(exp.amount) + '</td>';
-                        tbody.appendChild(tr);
-                    });
-
-                    // Calculate and display total in top banner
-                    var total = 0;
-                    result.expenses.forEach(function (exp) {
-                        var rawAmt = exp.amount.replace(/[^\d.-]/g, '');
-                        var n = parseFloat(rawAmt);
-                        if (!isNaN(n)) total += n;
-                    });
-                    var fmtTotal = '$' + Math.abs(total).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                    if (total < 0) fmtTotal = '-' + fmtTotal;
-                    document.getElementById('refTotalAmount').textContent = fmtTotal;
-                    document.getElementById('refTotalBanner').style.display = 'flex';
-
-                    document.getElementById('refTable').style.display = 'table';
+                    if (isCurrentMonth) {
+                        _refLoaded = true;
+                        _refExpenses = (result && result.success) ? result.expenses : [];
+                    }
+                    if (reqId !== _refRequestSeq && targetMonth !== _refSelectedMonth) return;
+                    if (targetMonth === _refSelectedMonth) {
+                        _renderRefData(result);
+                    }
                 })
                 .withFailureHandler(function () {
-                    _refLoaded = false;
-                    document.getElementById('refLoading').textContent = 'Failed to load. Tap again to retry.';
+                    if (isCurrentMonth) _refLoaded = false;
+                    if (targetMonth === _refSelectedMonth) {
+                        document.getElementById('refLoading').style.display = 'block';
+                        document.getElementById('refLoading').textContent = 'Failed to load. Tap again to retry.';
+                    }
                 })
-                .getCurrentMonthExpenses();
+                .getCurrentMonthExpenses(targetMonth);
         }
 
         function _esc(str) {
@@ -2685,6 +2842,7 @@
             _dupAction = '';
             _refLoaded = false;
             _refExpenses = [];
+            _refMonthCache = {};
             _loadRefData(); // Re-fetch baseline info automatically
             refreshSummary(); // Auto-refresh summary banner after add
             _loadMonthCapacity(); // Refresh rows-left badge after add
