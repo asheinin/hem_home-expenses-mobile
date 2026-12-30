@@ -344,117 +344,174 @@ function _mobileGetMonthlyComparisonData(ss, currentMonthIndex, currentYear, pre
     var daysInMonth = new Date(currentYear, currentMonthIndex + 1, 0).getDate();
     var currentDay = Math.min(now.getDate(), daysInMonth);
 
-    // 1. Current month entered bills
-    var currentEnteredKeys = {};
+    // 1. Current month entered bills (separate description vs. category-only keys
+    //    so an early entry in a category does NOT suppress other bills in that category)
+    var currentEnteredDescriptions = {};
+    var currentEnteredCategoriesOnly = {};
     var actualSpendToDate = currentStats ? currentStats.totalSpend : 0;
 
     if (currentStats && currentStats.entries) {
         currentStats.entries.forEach(function (e) {
             var desc = (e.description || '').toLowerCase().trim();
             var cat = (e.category || '').toLowerCase().trim();
-            if (desc) currentEnteredKeys[desc] = true;
-            if (cat) currentEnteredKeys[cat] = true;
+            if (desc) {
+                currentEnteredDescriptions[desc] = true;
+            } else if (cat) {
+                currentEnteredCategoriesOnly[cat] = true;
+            }
         });
     }
 
-    // 2. Analyze prior completed months in the current year
+    // 2. Analyze prior completed months in chronological order
     var historicalBills = {};
-    var pastCompletedMonthsCount = 0;
+    var completedMonthOrder = [];
+
+    function _recordPastMonthStats(pastStats, monthTag) {
+        if (!pastStats || !pastStats.entries || pastStats.entries.length === 0) return;
+        completedMonthOrder.push(monthTag);
+        pastStats.entries.forEach(function (e) {
+            var desc = (e.description || '').toLowerCase().trim();
+            var cat = (e.category || '').toLowerCase().trim();
+            var isDescKey = !!desc;
+            var key = isDescKey ? ('d:' + desc) : ('c:' + cat);
+            if (!desc && !cat) return;
+
+            if (!historicalBills[key]) {
+                historicalBills[key] = {
+                    name: e.description || e.category,
+                    category: e.category,
+                    isDescKey: isDescKey,
+                    rawKey: isDescKey ? desc : cat,
+                    occurrences: [],
+                    monthsSeen: {}
+                };
+            }
+            historicalBills[key].occurrences.push({
+                monthTag: monthTag,
+                day: e.day,
+                amount: e.amount
+            });
+            historicalBills[key].monthsSeen[monthTag] = true;
+        });
+    }
 
     for (var m = 0; m < currentMonthIndex; m++) {
         var pastStats = _mobileGetMonthStats(currentSS, months[m], currentYear, myNumbers, m);
-        if (pastStats && pastStats.entries && pastStats.entries.length > 0) {
-            pastCompletedMonthsCount++;
-            pastStats.entries.forEach(function (e) {
-                var desc = (e.description || '').toLowerCase().trim();
-                var cat = (e.category || '').toLowerCase().trim();
-                var key = desc || cat;
-                if (!key) return;
-
-                if (!historicalBills[key]) {
-                    historicalBills[key] = {
-                        name: e.description || e.category,
-                        category: e.category,
-                        days: [],
-                        amounts: [],
-                        monthsSeen: {}
-                    };
-                }
-                historicalBills[key].days.push(e.day);
-                historicalBills[key].amounts.push(e.amount);
-                historicalBills[key].monthsSeen[m] = true;
-            });
-        }
+        _recordPastMonthStats(pastStats, currentYear + '-' + m);
     }
 
     // Fallback: If January (no prior completed months in current year), check prior year
-    if (pastCompletedMonthsCount === 0 && yearAgoSS) {
+    if (completedMonthOrder.length === 0 && yearAgoSS) {
         for (var pyM = 0; pyM < 12; pyM++) {
             var pyStats = _mobileGetMonthStats(yearAgoSS, months[pyM], yearAgoYear, myNumbers, pyM);
-            if (pyStats && pyStats.entries && pyStats.entries.length > 0) {
-                pastCompletedMonthsCount++;
-                pyStats.entries.forEach(function (e) {
-                    var desc = (e.description || '').toLowerCase().trim();
-                    var cat = (e.category || '').toLowerCase().trim();
-                    var key = desc || cat;
-                    if (!key) return;
-
-                    if (!historicalBills[key]) {
-                        historicalBills[key] = {
-                            name: e.description || e.category,
-                            category: e.category,
-                            days: [],
-                            amounts: [],
-                            monthsSeen: {}
-                        };
-                    }
-                    historicalBills[key].days.push(e.day);
-                    historicalBills[key].amounts.push(e.amount);
-                    historicalBills[key].monthsSeen[pyM] = true;
-                });
-            }
+            _recordPastMonthStats(pyStats, yearAgoYear + '-' + pyM);
         }
     }
 
-    // 3. Find bills that typically appear after day D and have not been entered yet
+    var pastCompletedMonthsCount = completedMonthOrder.length;
+    var monthRank = {};
+    for (var rIdx = 0; rIdx < completedMonthOrder.length; rIdx++) {
+        monthRank[completedMonthOrder[rIdx]] = rIdx + 1;
+    }
+
+    // 3. Project remaining posted bills using:
+    //    - exact description matching (avoids category collisions)
+    //    - recency-weighted amounts (newer months carry more weight)
+    //    - multi-entry remaining-spend projection (for gas, Costco, etc. posted multiple times/month)
+    //    - grace window for regular monthly bills whose avgDay just passed
     var projectedRemainingPosted = 0;
     var expectedRemainingBills = [];
 
     if (pastCompletedMonthsCount > 0) {
         for (var billKey in historicalBills) {
             var bill = historicalBills[billKey];
-            var billDesc = (bill.name || '').toLowerCase().trim();
-            var billCat = (bill.category || '').toLowerCase().trim();
+            var monthsCount = Object.keys(bill.monthsSeen).length;
+            var occurrencesPerActiveMonth = bill.occurrences.length / monthsCount;
+            var isMultiEntry = occurrencesPerActiveMonth > 1.25;
+            var isRegular = monthsCount >= Math.ceil(pastCompletedMonthsCount / 2);
+            var isVeryRegular = monthsCount >= Math.ceil(pastCompletedMonthsCount * 0.75);
 
-            if (currentEnteredKeys[billKey] || (billDesc && currentEnteredKeys[billDesc]) || (billCat && currentEnteredKeys[billCat])) {
+            if (isMultiEntry) {
+                var afterDayByMonth = {};
+                var afterDays = [];
+                for (var oIdx = 0; oIdx < bill.occurrences.length; oIdx++) {
+                    var occ = bill.occurrences[oIdx];
+                    if (occ.day > currentDay) {
+                        afterDayByMonth[occ.monthTag] = (afterDayByMonth[occ.monthTag] || 0) + occ.amount;
+                        afterDays.push(occ.day);
+                    }
+                }
+
+                var mWeightedSum = 0;
+                var mWeightTotal = 0;
+                for (var cIdx = 0; cIdx < completedMonthOrder.length; cIdx++) {
+                    var mTag = completedMonthOrder[cIdx];
+                    var mw = monthRank[mTag];
+                    mWeightedSum += (afterDayByMonth[mTag] || 0) * mw;
+                    mWeightTotal += mw;
+                }
+
+                var expectedRemaining = mWeightTotal > 0 ? (mWeightedSum / mWeightTotal) : 0;
+                if (expectedRemaining > 0.5 && afterDays.length > 0) {
+                    var sumAfterDays = 0;
+                    for (var adIdx = 0; adIdx < afterDays.length; adIdx++) {
+                        sumAfterDays += afterDays[adIdx];
+                    }
+                    projectedRemainingPosted += expectedRemaining;
+                    expectedRemainingBills.push({
+                        name: bill.name,
+                        category: bill.category,
+                        expectedDay: Math.round(sumAfterDays / afterDays.length),
+                        amount: expectedRemaining
+                    });
+                }
+                continue;
+            }
+
+            // Single-occurrence bill: match only exact description (or category if no description)
+            var alreadyEntered = bill.isDescKey
+                ? !!currentEnteredDescriptions[bill.rawKey]
+                : !!currentEnteredCategoriesOnly[bill.rawKey];
+            if (alreadyEntered) {
                 continue;
             }
 
             var sumDays = 0;
-            for (var dIdx = 0; dIdx < bill.days.length; dIdx++) {
-                sumDays += bill.days[dIdx];
+            for (var dIdx = 0; dIdx < bill.occurrences.length; dIdx++) {
+                sumDays += bill.occurrences[dIdx].day;
             }
-            var avgDay = sumDays / bill.days.length;
+            var avgDay = sumDays / bill.occurrences.length;
+            var isDueOrUpcoming = (avgDay > currentDay) || (isRegular && avgDay >= currentDay - 5) || isVeryRegular;
 
-            if (avgDay > currentDay) {
-                var totalAmount = 0;
-                for (var aIdx = 0; aIdx < bill.amounts.length; aIdx++) {
-                    totalAmount += bill.amounts[aIdx];
+            if (isDueOrUpcoming) {
+                var weightedAmtSum = 0;
+                var weightTotal = 0;
+                for (var aIdx = 0; aIdx < bill.occurrences.length; aIdx++) {
+                    var occAmt = bill.occurrences[aIdx];
+                    var w = monthRank[occAmt.monthTag] || 1;
+                    weightedAmtSum += occAmt.amount * w;
+                    weightTotal += w;
                 }
-                var avgOccurAmount = totalAmount / bill.amounts.length;
-                var monthsCount = Object.keys(bill.monthsSeen).length;
-                var isRegular = monthsCount >= Math.ceil(pastCompletedMonthsCount / 2);
-                var billProjectedAmount = isRegular ? avgOccurAmount : (totalAmount / pastCompletedMonthsCount);
+                var weightedOccurAmount = weightTotal > 0 ? (weightedAmtSum / weightTotal) : 0;
+                var billProjectedAmount = isRegular
+                    ? weightedOccurAmount
+                    : (weightedOccurAmount * (monthsCount / pastCompletedMonthsCount));
 
-                projectedRemainingPosted += billProjectedAmount;
-                expectedRemainingBills.push({
-                    name: bill.name,
-                    category: bill.category,
-                    expectedDay: Math.round(avgDay),
-                    amount: billProjectedAmount
-                });
+                if (billProjectedAmount > 0.5) {
+                    projectedRemainingPosted += billProjectedAmount;
+                    expectedRemainingBills.push({
+                        name: bill.name,
+                        category: bill.category,
+                        expectedDay: Math.round(avgDay),
+                        amount: billProjectedAmount
+                    });
+                }
             }
         }
+
+        expectedRemainingBills.sort(function (a, b) {
+            return a.expectedDay - b.expectedDay;
+        });
     }
 
     // 4. Non-posted monthly projections from shared data (or custom assumptions)
